@@ -302,50 +302,68 @@ run_agent() {
 
   echo "[RUN] Dispatching engine=$AGENT_ENGINE (log -> $log_file)"
   set +e
-  case "$AGENT_ENGINE" in
-    antigravity)
-      run_antigravity_session "$prompt_file" "$task_id" >"$log_file" 2>&1
-      ;;
-    agy)
-      local agy_args=(-p "$prompt_content" --print-timeout "$AGY_TIMEOUT")
-      if [ "$AGY_YOLO" = "true" ]; then
-        agy_args+=(--dangerously-skip-permissions)
-      else
-        agy_args+=(--mode "$AGY_MODE")
-      fi
-      [ -n "$AGY_MODEL" ] && agy_args+=(--model "$AGY_MODEL")
-      [ -n "$AGY_EFFORT" ] && agy_args+=(--effort "$AGY_EFFORT")
-      "$AGY_BIN" "${agy_args[@]}" >"$log_file" 2>&1
-      ;;
-    pi|pi-agent)
-      local pi_args=(-p --no-session)
-      [ -n "$PI_PROVIDER" ] && pi_args+=(--provider "$PI_PROVIDER")
-      [ -n "$PI_MODEL" ] && pi_args+=(--model "$PI_MODEL")
-      [ -n "$PI_THINKING" ] && pi_args+=(--thinking "$PI_THINKING")
-      pi_args+=("$prompt_content")
-      "$PI_BIN" "${pi_args[@]}" >"$log_file" 2>&1
-      ;;
-    grok)
-      grok -p "$prompt_content" >"$log_file" 2>&1
-      ;;
-    claude)
-      claude -p "$prompt_content" >"$log_file" 2>&1
-      ;;
-    codex)
-      codex exec "$prompt_content" >"$log_file" 2>&1
-      ;;
-    custom)
-      if [ -z "$CUSTOM_AGENT_CMD" ]; then
-        echo "[ERROR] AGENT_ENGINE=custom requires CUSTOM_AGENT_CMD" >"$log_file"
-        return 1
-      fi
-      bash -c "$CUSTOM_AGENT_CMD \"$prompt_file\"" >"$log_file" 2>&1
-      ;;
-    *)
-      echo "[ERROR] Unsupported AGENT_ENGINE: $AGENT_ENGINE" >"$log_file"
-      return 1
-      ;;
-  esac
+  (
+    case "$AGENT_ENGINE" in
+      antigravity)
+        run_antigravity_session "$prompt_file" "$task_id" >"$log_file" 2>&1
+        ;;
+      agy)
+        agy_args=(-p "$prompt_content" --print-timeout "$AGY_TIMEOUT")
+        if [ "$AGY_YOLO" = "true" ]; then
+          agy_args+=(--dangerously-skip-permissions)
+        else
+          agy_args+=(--mode "$AGY_MODE")
+        fi
+        [ -n "$AGY_MODEL" ] && agy_args+=(--model "$AGY_MODEL")
+        [ -n "$AGY_EFFORT" ] && agy_args+=(--effort "$AGY_EFFORT")
+        "$AGY_BIN" "${agy_args[@]}" >"$log_file" 2>&1
+        ;;
+      pi|pi-agent)
+        pi_args=(-p --no-session)
+        [ -n "$PI_PROVIDER" ] && pi_args+=(--provider "$PI_PROVIDER")
+        [ -n "$PI_MODEL" ] && pi_args+=(--model "$PI_MODEL")
+        [ -n "$PI_THINKING" ] && pi_args+=(--thinking "$PI_THINKING")
+        pi_args+=("$prompt_content")
+        "$PI_BIN" "${pi_args[@]}" >"$log_file" 2>&1
+        ;;
+      grok)
+        grok -p "$prompt_content" >"$log_file" 2>&1
+        ;;
+      claude)
+        claude -p "$prompt_content" >"$log_file" 2>&1
+        ;;
+      codex)
+        codex exec "$prompt_content" >"$log_file" 2>&1
+        ;;
+      custom)
+        if [ -z "$CUSTOM_AGENT_CMD" ]; then
+          echo "[ERROR] AGENT_ENGINE=custom requires CUSTOM_AGENT_CMD" >"$log_file"
+          exit 1
+        fi
+        bash -c "$CUSTOM_AGENT_CMD \"$prompt_file\"" >"$log_file" 2>&1
+        ;;
+      *)
+        echo "[ERROR] Unsupported AGENT_ENGINE: $AGENT_ENGINE" >"$log_file"
+        exit 1
+        ;;
+    esac
+  ) &
+  local agent_pid=$!
+  local run_start
+  run_start=$(date +%s)
+  local next_hb=$((run_start + 30))
+  while kill -0 "$agent_pid" 2>/dev/null; do
+    sleep 1
+    local now_hb
+    now_hb=$(date +%s)
+    if [ "$now_hb" -ge "$next_hb" ]; then
+      local log_bytes=0
+      [ -f "$log_file" ] && log_bytes=$(wc -c < "$log_file" | tr -d ' ')
+      echo "[ALIVE] $task_id still running... $((now_hb - run_start))s elapsed (log=${log_bytes}B)"
+      next_hb=$((now_hb + 30))
+    fi
+  done
+  wait "$agent_pid"
   local rc=$?
   set -e
   return "$rc"
@@ -607,6 +625,7 @@ while true; do
       bash .poteto/verify_gate.sh --mode milestone --hash-file "$TMP_GUARD_HASH" --skip-git-check >"$MILESTONE_LOG" 2>&1 || M_RC=$?
       if [ "$M_RC" -ne 0 ]; then
         echo "[MILESTONE FAIL] Halting loop to prevent compounding regressions. Inspect $MILESTONE_LOG" >&2
+        tail -n 15 "$MILESTONE_LOG" >&2 || true
         print_summary
         exit 2
       fi
@@ -637,6 +656,7 @@ if [ "$ONCE_MODE" != "true" ] || [ -z "$(pick_next_task)" ]; then
     snapshot_protected_hashes "$TMP_GUARD_HASH"
     if ! bash .poteto/verify_gate.sh --mode milestone --hash-file "$TMP_GUARD_HASH" --skip-git-check >"$FINAL_M_LOG" 2>&1; then
       echo "[FINAL MILESTONE FAIL] Inspect $FINAL_M_LOG" >&2
+      tail -n 15 "$FINAL_M_LOG" >&2 || true
       print_summary
       exit 2
     fi

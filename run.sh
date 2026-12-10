@@ -134,7 +134,7 @@ $GOAL
 1. Fill .poteto/SPEC.md with the concrete end-state deliverable, non-goals, and acceptance criteria.
 2. Fill .poteto/INVARIANTS.md with hard constraints (max 30 lines).
 3. Decompose the goal into small, verifiable atomic tasks inside .poteto/TASKS.json (preserve top-level "version", "protected_paths", "completed_ids", and set realistic "acceptance_cmd" per task).
-4. Configure real FAST_GATE_CMD and MILESTONE_GATE_CMD inside .poteto/gate.env suitable for this repository.
+4. Configure real FAST_GATE_CMD and MILESTONE_GATE_CMD inside .poteto/gate.env suitable for this repository. Keep gate.env black-box (run test suites and CLI/file checks rather than importing unimplemented internal Python/code field names that could drift across tasks).
 5. Do NOT implement product features yet. Only edit .poteto/SPEC.md, .poteto/INVARIANTS.md, .poteto/TASKS.json, and .poteto/gate.env, then EXIT.
 EOF
 
