@@ -300,15 +300,20 @@ run_agent() {
   local prompt_content
   prompt_content="$(cat "$prompt_file")"
 
-  echo "[RUN] Dispatching engine=$AGENT_ENGINE (log -> $log_file)"
+  echo "[RUN] Dispatching engine=$AGENT_ENGINE (live stream -> terminal, raw -> $log_file)"
+  local stream_script=".poteto/stream_view.py"
+  local status_json="$RUNS_DIR/STATUS.json"
+  local stall_sec="${STALL_WARN_SEC:-45}"
+
   set +e
-  (
+  if [ -f "$stream_script" ]; then
     case "$AGENT_ENGINE" in
       antigravity)
-        run_antigravity_session "$prompt_file" "$task_id" >"$log_file" 2>&1
+        run_antigravity_session "$prompt_file" "$task_id" 2>&1 \
+          | python3 -u "$stream_script" --task-id "$task_id" --task-title "${TASK_TITLE:-}" --round "$ROUND" --max-rounds "$MAX_ROUNDS" --raw-log "$log_file" --status-file "$status_json" --stall-sec "$stall_sec"
         ;;
       agy)
-        agy_args=(-p "$prompt_content" --print-timeout "$AGY_TIMEOUT")
+        local agy_args=(-p "$prompt_content" --print-timeout "$AGY_TIMEOUT" --output-format stream-json)
         if [ "$AGY_YOLO" = "true" ]; then
           agy_args+=(--dangerously-skip-permissions)
         else
@@ -316,54 +321,62 @@ run_agent() {
         fi
         [ -n "$AGY_MODEL" ] && agy_args+=(--model "$AGY_MODEL")
         [ -n "$AGY_EFFORT" ] && agy_args+=(--effort "$AGY_EFFORT")
-        "$AGY_BIN" "${agy_args[@]}" >"$log_file" 2>&1
+        "$AGY_BIN" "${agy_args[@]}" 2>&1 \
+          | python3 -u "$stream_script" --task-id "$task_id" --task-title "${TASK_TITLE:-}" --round "$ROUND" --max-rounds "$MAX_ROUNDS" --raw-log "$log_file" --status-file "$status_json" --stall-sec "$stall_sec"
         ;;
       pi|pi-agent)
-        pi_args=(-p --no-session)
+        local pi_args=(-p --no-session)
         [ -n "$PI_PROVIDER" ] && pi_args+=(--provider "$PI_PROVIDER")
         [ -n "$PI_MODEL" ] && pi_args+=(--model "$PI_MODEL")
         [ -n "$PI_THINKING" ] && pi_args+=(--thinking "$PI_THINKING")
         pi_args+=("$prompt_content")
-        "$PI_BIN" "${pi_args[@]}" >"$log_file" 2>&1
+        "$PI_BIN" "${pi_args[@]}" 2>&1 \
+          | python3 -u "$stream_script" --task-id "$task_id" --task-title "${TASK_TITLE:-}" --round "$ROUND" --max-rounds "$MAX_ROUNDS" --raw-log "$log_file" --status-file "$status_json" --stall-sec "$stall_sec"
         ;;
       grok)
-        grok -p "$prompt_content" >"$log_file" 2>&1
+        grok -p "$prompt_content" 2>&1 \
+          | python3 -u "$stream_script" --task-id "$task_id" --task-title "${TASK_TITLE:-}" --round "$ROUND" --max-rounds "$MAX_ROUNDS" --raw-log "$log_file" --status-file "$status_json" --stall-sec "$stall_sec"
         ;;
       claude)
-        claude -p "$prompt_content" >"$log_file" 2>&1
+        claude -p "$prompt_content" 2>&1 \
+          | python3 -u "$stream_script" --task-id "$task_id" --task-title "${TASK_TITLE:-}" --round "$ROUND" --max-rounds "$MAX_ROUNDS" --raw-log "$log_file" --status-file "$status_json" --stall-sec "$stall_sec"
         ;;
       codex)
-        codex exec "$prompt_content" >"$log_file" 2>&1
+        codex exec "$prompt_content" 2>&1 \
+          | python3 -u "$stream_script" --task-id "$task_id" --task-title "${TASK_TITLE:-}" --round "$ROUND" --max-rounds "$MAX_ROUNDS" --raw-log "$log_file" --status-file "$status_json" --stall-sec "$stall_sec"
         ;;
       custom)
         if [ -z "$CUSTOM_AGENT_CMD" ]; then
           echo "[ERROR] AGENT_ENGINE=custom requires CUSTOM_AGENT_CMD" >"$log_file"
-          exit 1
+          set -e
+          return 1
         fi
-        bash -c "$CUSTOM_AGENT_CMD \"$prompt_file\"" >"$log_file" 2>&1
+        bash -c "$CUSTOM_AGENT_CMD \"$prompt_file\"" 2>&1 \
+          | python3 -u "$stream_script" --task-id "$task_id" --task-title "${TASK_TITLE:-}" --round "$ROUND" --max-rounds "$MAX_ROUNDS" --raw-log "$log_file" --status-file "$status_json" --stall-sec "$stall_sec"
         ;;
       *)
         echo "[ERROR] Unsupported AGENT_ENGINE: $AGENT_ENGINE" >"$log_file"
-        exit 1
+        set -e
+        return 1
         ;;
     esac
-  ) &
-  local agent_pid=$!
-  local run_start
-  run_start=$(date +%s)
-  local next_hb=$((run_start + 30))
-  while kill -0 "$agent_pid" 2>/dev/null; do
-    sleep 1
-    local now_hb
-    now_hb=$(date +%s)
-    if [ "$now_hb" -ge "$next_hb" ]; then
-      local log_bytes=0
-      [ -f "$log_file" ] && log_bytes=$(wc -c < "$log_file" | tr -d ' ')
-      echo "[ALIVE] $task_id still running... $((now_hb - run_start))s elapsed (log=${log_bytes}B)"
-      next_hb=$((now_hb + 30))
-    fi
-  done
-  wait "$agent_pid"
+  else
+    case "$AGENT_ENGINE" in
+      agy)
+        local agy_args=(-p "$prompt_content" --print-timeout "$AGY_TIMEOUT")
+        if [ "$AGY_YOLO" = "true" ]; then agy_args+=(--dangerously-skip-permissions); else agy_args+=(--mode "$AGY_MODE"); fi
+        "$AGY_BIN" "${agy_args[@]}" >"$log_file" 2>&1
+        ;;
+      custom)
+        bash -c "$CUSTOM_AGENT_CMD \"$prompt_file\"" >"$log_file" 2>&1
+        ;;
+      *)
+        echo "[ERROR] Missing $stream_script for engine=$AGENT_ENGINE" >"$log_file"
+        set -e
+        return 1
+        ;;
+    esac
+  fi
   local rc=$?
   set -e
   return "$rc"
@@ -548,6 +561,20 @@ while true; do
 
   echo ""
   echo "--------------------------------------------------"
+  python3 - "$TASK_ID" <<'PYEOF'
+import json, sys
+from pathlib import Path
+cur = sys.argv[1]
+data = json.loads(Path(".poteto/TASKS.json").read_text(encoding="utf-8"))
+archived = len(data.get("completed_ids", []))
+tasks = data.get("tasks", [])
+done = archived + sum(1 for t in tasks if t.get("status") == "done")
+total = archived + len(tasks)
+bar = "#" * done + "-" * max(0, total - done)
+pending = [t["id"] for t in tasks if t.get("status") == "pending" and t["id"] != cur]
+nxt = pending[0] if pending else "none"
+print(f"[QUEUE {done}/{total}] [{bar}] Current: {cur} | Next: {nxt}")
+PYEOF
   echo "[ROUND $ROUND/$MAX_ROUNDS] Task=$TASK_ID | $TASK_TITLE"
   echo "--------------------------------------------------"
 
@@ -604,6 +631,7 @@ while true; do
 
   if [ "$GATE_RC" -eq 0 ]; then
     echo "[PASS] Round $ROUND ($TASK_ID) verified cleanly."
+    git show --stat --oneline -1 HEAD | sed 's/^/  [ARTIFACT] /'
 
     if [ "$ALLOW_MODIFY_GATE" = "true" ]; then
       snapshot_protected_hashes ".poteto/immutable.sha256"

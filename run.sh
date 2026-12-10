@@ -138,11 +138,14 @@ $GOAL
 5. Do NOT implement product features yet. Only edit .poteto/SPEC.md, .poteto/INVARIANTS.md, .poteto/TASKS.json, and .poteto/gate.env, then EXIT.
 EOF
 
-  echo "[BOOTSTRAP] Running Round #0 planner with engine=$AGENT_ENGINE ..."
+  echo "[BOOTSTRAP] Running Round #0 planner with engine=$AGENT_ENGINE (live stream -> terminal) ..."
   PLAN_LOG="$TARGET_REPO/.poteto/runs/round0_plan_$(date -u +%Y%m%dT%H%M%SZ).log"
+  STREAM_VIEW="$TARGET_REPO/.poteto/stream_view.py"
+  PLAN_RC=0
+  set +e
   case "$AGENT_ENGINE" in
     agy)
-      AGY_ARGS=(-p "$(cat "$PLAN_PROMPT")" --print-timeout "$AGY_TIMEOUT")
+      AGY_ARGS=(-p "$(cat "$PLAN_PROMPT")" --print-timeout "$AGY_TIMEOUT" --output-format stream-json)
       if [ "$AGY_YOLO" = "true" ]; then
         AGY_ARGS+=(--dangerously-skip-permissions)
       else
@@ -150,7 +153,7 @@ EOF
       fi
       [ -n "$AGY_MODEL" ] && AGY_ARGS+=(--model "$AGY_MODEL")
       [ -n "$AGY_EFFORT" ] && AGY_ARGS+=(--effort "$AGY_EFFORT")
-      agy "${AGY_ARGS[@]}" >"$PLAN_LOG" 2>&1
+      agy "${AGY_ARGS[@]}" 2>&1 | python3 -u "$STREAM_VIEW" --task-id "ROUND-0" --task-title "Bootstrap planner" --raw-log "$PLAN_LOG" --status-file "$TARGET_REPO/.poteto/runs/STATUS.json"
       ;;
     pi|pi-agent)
       PI_ARGS=(-p --no-session)
@@ -158,31 +161,33 @@ EOF
       [ -n "$AGY_MODEL" ] && PI_ARGS+=(--model "$AGY_MODEL")
       [ -n "$AGY_EFFORT" ] && PI_ARGS+=(--thinking "$AGY_EFFORT")
       PI_ARGS+=("$(cat "$PLAN_PROMPT")")
-      pi "${PI_ARGS[@]}" >"$PLAN_LOG" 2>&1
+      pi "${PI_ARGS[@]}" 2>&1 | python3 -u "$STREAM_VIEW" --task-id "ROUND-0" --task-title "Bootstrap planner" --raw-log "$PLAN_LOG" --status-file "$TARGET_REPO/.poteto/runs/STATUS.json"
       ;;
     custom)
-      bash -c "$CUSTOM_AGENT_CMD \"$PLAN_PROMPT\"" >"$PLAN_LOG" 2>&1
+      bash -c "$CUSTOM_AGENT_CMD \"$PLAN_PROMPT\"" 2>&1 | python3 -u "$STREAM_VIEW" --task-id "ROUND-0" --task-title "Bootstrap planner" --raw-log "$PLAN_LOG" --status-file "$TARGET_REPO/.poteto/runs/STATUS.json"
       ;;
     claude)
-      claude -p "$(cat "$PLAN_PROMPT")" >"$PLAN_LOG" 2>&1
+      claude -p "$(cat "$PLAN_PROMPT")" 2>&1 | python3 -u "$STREAM_VIEW" --task-id "ROUND-0" --task-title "Bootstrap planner" --raw-log "$PLAN_LOG" --status-file "$TARGET_REPO/.poteto/runs/STATUS.json"
       ;;
     codex)
-      codex exec "$(cat "$PLAN_PROMPT")" >"$PLAN_LOG" 2>&1
+      codex exec "$(cat "$PLAN_PROMPT")" 2>&1 | python3 -u "$STREAM_VIEW" --task-id "ROUND-0" --task-title "Bootstrap planner" --raw-log "$PLAN_LOG" --status-file "$TARGET_REPO/.poteto/runs/STATUS.json"
       ;;
     grok)
-      grok -p "$(cat "$PLAN_PROMPT")" >"$PLAN_LOG" 2>&1
+      grok -p "$(cat "$PLAN_PROMPT")" 2>&1 | python3 -u "$STREAM_VIEW" --task-id "ROUND-0" --task-title "Bootstrap planner" --raw-log "$PLAN_LOG" --status-file "$TARGET_REPO/.poteto/runs/STATUS.json"
       ;;
     *)
       echo "[ERROR] Round #0 auto-bootstrap supports agy|pi|claude|codex|grok|custom (got: $AGENT_ENGINE)" >&2
       exit 1
       ;;
   esac
+  PLAN_RC=$?
+  set -e
 
   rm -f "$PLAN_PROMPT"
   trap - EXIT
 
   # Verify Round #0 actually customized TASKS.json (catch silent permission auto-denies)
-  if cmp -s "$TARGET_REPO/.poteto/TASKS.json" "$POTETO_SKILL_HOME/templates/TASKS.json" || grep -qiE "auto-denied|no output produced" "$PLAN_LOG" 2>/dev/null; then
+  if [ "$PLAN_RC" -ne 0 ] || cmp -s "$TARGET_REPO/.poteto/TASKS.json" "$POTETO_SKILL_HOME/templates/TASKS.json" || grep -qiE "auto-denied|no output produced" "$PLAN_LOG" 2>/dev/null; then
     echo "[BOOTSTRAP ERROR] Round #0 planner failed to populate .poteto/TASKS.json. Log ($PLAN_LOG):" >&2
     tail -n 20 "$PLAN_LOG" >&2 || true
     rm -rf "$TARGET_REPO/.poteto"

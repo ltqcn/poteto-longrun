@@ -24,7 +24,8 @@ done
 cp "$SKILL_DIR/scripts/verify_gate.sh" "$POTETO_DIR/verify_gate.sh"
 cp "$SKILL_DIR/scripts/rotate_loop.sh" "$POTETO_DIR/rotate_loop.sh"
 cp "$SKILL_DIR/scripts/compact_state.py" "$POTETO_DIR/compact_state.py"
-chmod +x "$POTETO_DIR/verify_gate.sh" "$POTETO_DIR/rotate_loop.sh" "$POTETO_DIR/compact_state.py"
+cp "$SKILL_DIR/scripts/stream_view.py" "$POTETO_DIR/stream_view.py"
+chmod +x "$POTETO_DIR/verify_gate.sh" "$POTETO_DIR/rotate_loop.sh" "$POTETO_DIR/compact_state.py" "$POTETO_DIR/stream_view.py"
 
 if [ ! -f "$POTETO_DIR/gate.env" ]; then
   cat > "$POTETO_DIR/gate.env" <<'EOF'
