@@ -17,7 +17,7 @@ EVERY="${INTERVAL_SEC:-0}"
 MAX_ROUNDS="${MAX_ROUNDS:-50}"
 AGENT_ENGINE="${AGENT_ENGINE:-agy}"
 AGY_MODE="${AGY_MODE:-auto}"
-AGY_YOLO="${AGY_YOLO:-false}"
+AGY_YOLO="${AGY_YOLO:-true}"
 AGY_MODEL="${AGY_MODEL:-}"
 AGY_EFFORT="${AGY_EFFORT:-}"
 AGY_TIMEOUT="${AGY_TIMEOUT:-50m}"
@@ -41,7 +41,8 @@ Options:
   --model <slug>       Model slug passed to agy or pi
   --effort <level>     Reasoning/thinking effort passed to agy (--effort) or pi (--thinking)
   --timeout <dur>      Per-round agy --print-timeout (default: 50m)
-  --yolo               Pass --dangerously-skip-permissions to agy (default uses --mode auto)
+  --safe-mode          Use agy --mode auto instead of --dangerously-skip-permissions (personal accounts only)
+  --yolo               Explicitly pass --dangerously-skip-permissions to agy (default for unattended runs)
   --no-sync            Skip git pull on local poteto-longrun skill cache
   -h, --help           Show this help
 EOF
@@ -59,6 +60,7 @@ while [[ $# -gt 0 ]]; do
     --model)      AGY_MODEL="$2"; shift 2 ;;
     --effort)     AGY_EFFORT="$2"; shift 2 ;;
     --timeout)    AGY_TIMEOUT="$2"; shift 2 ;;
+    --safe-mode)  AGY_YOLO="false"; shift ;;
     --yolo)       AGY_YOLO="true"; shift ;;
     --no-sync)    SYNC_SKILL="false"; shift ;;
     -h|--help)    usage; exit 0 ;;
@@ -178,6 +180,15 @@ EOF
 
   rm -f "$PLAN_PROMPT"
   trap - EXIT
+
+  # Verify Round #0 actually customized TASKS.json (catch silent permission auto-denies)
+  if cmp -s "$TARGET_REPO/.poteto/TASKS.json" "$POTETO_SKILL_HOME/templates/TASKS.json" || grep -qiE "auto-denied|no output produced" "$PLAN_LOG" 2>/dev/null; then
+    echo "[BOOTSTRAP ERROR] Round #0 planner failed to populate .poteto/TASKS.json. Log ($PLAN_LOG):" >&2
+    tail -n 20 "$PLAN_LOG" >&2 || true
+    rm -rf "$TARGET_REPO/.poteto"
+    exit 1
+  fi
+
   # Lock protected file hashes after Round #0 planning and commit cleanly
   bash "$POTETO_SKILL_HOME/scripts/init_workspace.sh" "$TARGET_REPO"
   git add .poteto .gitignore

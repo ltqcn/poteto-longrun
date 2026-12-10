@@ -34,6 +34,6 @@ curl -fsSL https://raw.githubusercontent.com/ltqcn/poteto-longrun/main/run.sh | 
 - `--provider <name>`: Provider passed to `pi` (`--provider`).
 - `--model <slug>` / `--effort <level>`: Passed to `agy` (`--model` / `--effort`) or `pi` (`--model` / `--thinking`).
 - `--timeout <dur>`: Per-round `agy --print-timeout` (default `50m`).
-- `--yolo`: Pass `--dangerously-skip-permissions` to `agy` (default uses safer `--mode auto`).
+- `--safe-mode`: Pass `--mode auto` instead of `--dangerously-skip-permissions` (personal accounts only; enterprise/business accounts require `--dangerously-skip-permissions` for headless tool execution).
 
 See [SKILL.md](./SKILL.md), [references/ui_handoff_sop.md](./references/ui_handoff_sop.md), and [references/evidence_rubric.md](./references/evidence_rubric.md) for the full protocol.

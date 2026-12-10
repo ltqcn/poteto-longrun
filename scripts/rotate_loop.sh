@@ -39,7 +39,7 @@ fi
 CUSTOM_AGENT_CMD="${CUSTOM_AGENT_CMD:-}"
 AGY_BIN="${AGY_BIN:-agy}"
 AGY_MODE="${AGY_MODE:-auto}"
-AGY_YOLO="${AGY_YOLO:-false}"
+AGY_YOLO="${AGY_YOLO:-true}"
 AGY_MODEL="${AGY_MODEL:-}"
 AGY_EFFORT="${AGY_EFFORT:-}"
 AGY_TIMEOUT="${AGY_TIMEOUT:-50m}"
@@ -616,6 +616,11 @@ while true; do
     fi
   else
     echo "[FAIL] Gate rejected $TASK_ID (exit=$GATE_RC). See $GATE_LOG"
+    grep -E "^\[GATE FAIL\]|^\[TAMPERING" "$GATE_LOG" | head -n 5 || true
+    if grep -qiE "auto-denied|no output produced|permission" "$AGENT_LOG" 2>/dev/null; then
+      echo "[AGENT DIAG] Permission/runtime error detected in $AGENT_LOG:"
+      tail -n 5 "$AGENT_LOG"
+    fi
     echo "[ROLLBACK] Restoring clean baseline $BASELINE_SHA (preserving .poteto/runs/)..."
     git reset --hard "$BASELINE_SHA" --quiet
     git clean -fd -e ".poteto/runs/" --quiet
