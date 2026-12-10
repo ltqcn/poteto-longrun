@@ -81,10 +81,16 @@ printf "%s\n%s\n" "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$LOCK_FILE"
 
 TMP_GUARD_HASH="$(mktemp /tmp/poteto_guard.XXXXXX)"
 TMP_PROMPT="$(mktemp /tmp/poteto_prompt.XXXXXX)"
+INTERRUPTED="false"
 cleanup() {
   rm -f "$TMP_GUARD_HASH" "$TMP_PROMPT" "$LOCK_FILE"
 }
+on_interrupt() {
+  INTERRUPTED="true"
+  pkill -TERM -P "$$" 2>/dev/null || true
+}
 trap cleanup EXIT
+trap on_interrupt INT TERM
 
 if [ -f ".poteto/gate.env" ]; then
   # shellcheck disable=SC1091
@@ -606,6 +612,16 @@ PYEOF
   AGENT_RC=0
   run_agent "$TMP_PROMPT" "$AGENT_LOG" "$TASK_ID" || AGENT_RC=$?
   echo "[AGENT EXIT] rc=$AGENT_RC (raw log saved to $AGENT_LOG)"
+
+  # If user pressed Ctrl+C / SIGTERM mid-round, roll back cleanly WITHOUT penalizing attempts or blocking the task
+  if [ "$INTERRUPTED" = "true" ] || [ "$AGENT_RC" -eq 130 ] || [ "$AGENT_RC" -eq 143 ]; then
+    echo "[STOPPED SAFELY] Interrupted mid-round ($TASK_ID). Restoring clean baseline $BASELINE_SHA..."
+    git reset --hard "$BASELINE_SHA" --quiet
+    git clean -fd -e ".poteto/runs/" --quiet
+    rm -f "$IN_FLIGHT_FILE"
+    echo "[RESUME READY] Re-run anytime to resume directly from $TASK_ID (0 attempts charged)."
+    exit 130
+  fi
 
   # Always verify protected referee hashes OUTSIDE repo before trusting repo scripts
   PRE_HASH_RC=0
