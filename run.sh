@@ -2,13 +2,13 @@
 set -euo pipefail
 
 # Single-command launcher for poteto-longrun.
-# Works locally OR directly from GitHub:
-#   bash <(gh api repos/ltqcn/poteto-longrun/contents/run.sh -H "Accept: application/vnd.github.raw") \
-#     --goal "Build and test feature X" --every 3600
+# Works locally OR anonymously from public GitHub (no GitHub login required):
+#   curl -fsSL https://raw.githubusercontent.com/ltqcn/poteto-longrun/main/run.sh | \
+#     bash -s -- --goal "Build and test feature X" --every 3600
 
 export PATH="$HOME/.local/bin:$PATH"
 
-POTETO_REPO_URL="${POTETO_REPO_URL:-git@github.com:ltqcn/poteto-longrun.git}"
+POTETO_REPO_URL="${POTETO_REPO_URL:-https://github.com/ltqcn/poteto-longrun.git}"
 POTETO_SKILL_HOME="${POTETO_SKILL_HOME:-$HOME/.gemini/config/skills/poteto-longrun}"
 
 TARGET_REPO="$(pwd)"
@@ -21,6 +21,7 @@ AGY_YOLO="${AGY_YOLO:-false}"
 AGY_MODEL="${AGY_MODEL:-}"
 AGY_EFFORT="${AGY_EFFORT:-}"
 AGY_TIMEOUT="${AGY_TIMEOUT:-50m}"
+PI_PROVIDER="${PI_PROVIDER:-}"
 CUSTOM_AGENT_CMD="${CUSTOM_AGENT_CMD:-}"
 ONCE_MODE="false"
 SYNC_SKILL="true"
@@ -35,9 +36,10 @@ Options:
   --every <seconds>    Wall-clock interval between rounds (e.g. 3600 for hourly; default: 0 = continuous)
   --max-rounds <N>     Maximum task rounds to run (default: 50)
   --once               Run at most one task round and exit
-  --engine <name>      Agent engine: agy | antigravity | claude | codex | grok | custom (default: agy)
-  --model <slug>       Model slug passed to agy (see `agy models`)
-  --effort <level>     Reasoning effort passed to agy (low|medium|high|xhigh|max)
+  --engine <name>      Agent engine: agy | pi | antigravity | claude | codex | grok | custom (default: agy)
+  --provider <name>    Provider passed to pi (e.g. anthropic, openai, google)
+  --model <slug>       Model slug passed to agy or pi
+  --effort <level>     Reasoning/thinking effort passed to agy (--effort) or pi (--thinking)
   --timeout <dur>      Per-round agy --print-timeout (default: 50m)
   --yolo               Pass --dangerously-skip-permissions to agy (default uses --mode auto)
   --no-sync            Skip git pull on local poteto-longrun skill cache
@@ -53,6 +55,7 @@ while [[ $# -gt 0 ]]; do
     --max-rounds) MAX_ROUNDS="$2"; shift 2 ;;
     --once)       ONCE_MODE="true"; shift ;;
     --engine)     AGENT_ENGINE="$2"; shift 2 ;;
+    --provider)   PI_PROVIDER="$2"; shift 2 ;;
     --model)      AGY_MODEL="$2"; shift 2 ;;
     --effort)     AGY_EFFORT="$2"; shift 2 ;;
     --timeout)    AGY_TIMEOUT="$2"; shift 2 ;;
@@ -79,6 +82,11 @@ if [ "$AGENT_ENGINE" = "agy" ] && ! command -v agy >/dev/null 2>&1; then
   echo "Install it once with:" >&2
   echo "  curl -fsSL https://antigravity.google/cli/install.sh | bash" >&2
   echo "Then authenticate once by running: agy" >&2
+  exit 1
+fi
+if { [ "$AGENT_ENGINE" = "pi" ] || [ "$AGENT_ENGINE" = "pi-agent" ]; } && ! command -v pi >/dev/null 2>&1; then
+  echo "[ERROR] pi-agent CLI (pi) not found in PATH." >&2
+  echo "Install it with: npm install -g @mariozechner/pi-coding-agent" >&2
   exit 1
 fi
 
@@ -110,7 +118,7 @@ if [ ! -f "$TARGET_REPO/.poteto/TASKS.json" ]; then
 
   bash "$POTETO_SKILL_HOME/scripts/init_workspace.sh" "$TARGET_REPO"
 
-  PLAN_PROMPT="$(mktemp /tmp/poteto_plan_XXXXXX.md)"
+  PLAN_PROMPT="$(mktemp /tmp/poteto_plan.XXXXXX)"
   trap 'rm -f "$PLAN_PROMPT"' EXIT
 
   cat > "$PLAN_PROMPT" <<EOF
@@ -142,6 +150,14 @@ EOF
       [ -n "$AGY_EFFORT" ] && AGY_ARGS+=(--effort "$AGY_EFFORT")
       agy "${AGY_ARGS[@]}" >"$PLAN_LOG" 2>&1
       ;;
+    pi|pi-agent)
+      PI_ARGS=(-p --no-session)
+      [ -n "$PI_PROVIDER" ] && PI_ARGS+=(--provider "$PI_PROVIDER")
+      [ -n "$AGY_MODEL" ] && PI_ARGS+=(--model "$AGY_MODEL")
+      [ -n "$AGY_EFFORT" ] && PI_ARGS+=(--thinking "$AGY_EFFORT")
+      PI_ARGS+=("$(cat "$PLAN_PROMPT")")
+      pi "${PI_ARGS[@]}" >"$PLAN_LOG" 2>&1
+      ;;
     custom)
       bash -c "$CUSTOM_AGENT_CMD \"$PLAN_PROMPT\"" >"$PLAN_LOG" 2>&1
       ;;
@@ -155,11 +171,13 @@ EOF
       grok -p "$(cat "$PLAN_PROMPT")" >"$PLAN_LOG" 2>&1
       ;;
     *)
-      echo "[ERROR] Round #0 auto-bootstrap supports agy|claude|codex|grok|custom (got: $AGENT_ENGINE)" >&2
+      echo "[ERROR] Round #0 auto-bootstrap supports agy|pi|claude|codex|grok|custom (got: $AGENT_ENGINE)" >&2
       exit 1
       ;;
   esac
 
+  rm -f "$PLAN_PROMPT"
+  trap - EXIT
   # Lock protected file hashes after Round #0 planning and commit cleanly
   bash "$POTETO_SKILL_HOME/scripts/init_workspace.sh" "$TARGET_REPO"
   git add .poteto .gitignore
@@ -168,7 +186,8 @@ EOF
 fi
 
 # 5. Launch deterministic outer-loop rotation
-export AGENT_ENGINE AGY_MODE AGY_YOLO AGY_MODEL AGY_EFFORT AGY_TIMEOUT CUSTOM_AGENT_CMD
+export AGENT_ENGINE AGY_MODE AGY_YOLO AGY_MODEL AGY_EFFORT AGY_TIMEOUT PI_PROVIDER CUSTOM_AGENT_CMD
+export PI_MODEL="$AGY_MODEL" PI_THINKING="$AGY_EFFORT"
 export MAX_ROUNDS INTERVAL_SEC="$EVERY"
 if [ "$ONCE_MODE" = "true" ]; then
   exec bash "$TARGET_REPO/.poteto/rotate_loop.sh" --once

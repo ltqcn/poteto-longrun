@@ -27,6 +27,8 @@ export PATH="$HOME/.local/bin:$PATH"
 if [ -z "${AGENT_ENGINE:-}" ]; then
   if command -v agy >/dev/null 2>&1; then
     AGENT_ENGINE="agy"
+  elif command -v pi >/dev/null 2>&1; then
+    AGENT_ENGINE="pi"
   elif [ -n "${ANTIGRAVITY_LS_ADDRESS:-}" ] && [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ]; then
     AGENT_ENGINE="antigravity"
   else
@@ -41,6 +43,10 @@ AGY_YOLO="${AGY_YOLO:-false}"
 AGY_MODEL="${AGY_MODEL:-}"
 AGY_EFFORT="${AGY_EFFORT:-}"
 AGY_TIMEOUT="${AGY_TIMEOUT:-50m}"
+PI_BIN="${PI_BIN:-pi}"
+PI_PROVIDER="${PI_PROVIDER:-}"
+PI_MODEL="${PI_MODEL:-$AGY_MODEL}"
+PI_THINKING="${PI_THINKING:-$AGY_EFFORT}"
 ANTIGRAVITY_MODEL="${ANTIGRAVITY_MODEL:-pro}"
 POLL_INTERVAL_SEC="${POLL_INTERVAL_SEC:-5}"
 ROUND_TIMEOUT_SEC="${ROUND_TIMEOUT_SEC:-3000}"  # 50 min cap so hourly runs do not overlap
@@ -73,8 +79,8 @@ if [ -f "$LOCK_FILE" ]; then
 fi
 printf "%s\n%s\n" "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$LOCK_FILE"
 
-TMP_GUARD_HASH="$(mktemp /tmp/poteto_guard_XXXXXX.sha256)"
-TMP_PROMPT="$(mktemp /tmp/poteto_prompt_XXXXXX.md)"
+TMP_GUARD_HASH="$(mktemp /tmp/poteto_guard.XXXXXX)"
+TMP_PROMPT="$(mktemp /tmp/poteto_prompt.XXXXXX)"
 cleanup() {
   rm -f "$TMP_GUARD_HASH" "$TMP_PROMPT" "$LOCK_FILE"
 }
@@ -310,6 +316,14 @@ run_agent() {
       [ -n "$AGY_MODEL" ] && agy_args+=(--model "$AGY_MODEL")
       [ -n "$AGY_EFFORT" ] && agy_args+=(--effort "$AGY_EFFORT")
       "$AGY_BIN" "${agy_args[@]}" >"$log_file" 2>&1
+      ;;
+    pi|pi-agent)
+      local pi_args=(-p --no-session)
+      [ -n "$PI_PROVIDER" ] && pi_args+=(--provider "$PI_PROVIDER")
+      [ -n "$PI_MODEL" ] && pi_args+=(--model "$PI_MODEL")
+      [ -n "$PI_THINKING" ] && pi_args+=(--thinking "$PI_THINKING")
+      pi_args+=("$prompt_content")
+      "$PI_BIN" "${pi_args[@]}" >"$log_file" 2>&1
       ;;
     grok)
       grok -p "$prompt_content" >"$log_file" 2>&1

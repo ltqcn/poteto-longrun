@@ -55,12 +55,13 @@ If blocked by missing secrets, ambiguous product semantics, destructive migratio
 
 ## 5. One-Command CLI Launch & Hourly Execution Modes
 
-- **One-Command Launcher (`run.sh`)**: Auto-bootstraps `.poteto/` from `--goal` and runs fresh `agy -p --mode auto --print-timeout 50m` sessions continuously (`--every 0`) or hourly (`--every 3600`):
-  - Direct from GitHub: `bash <(gh api repos/ltqcn/poteto-longrun/contents/run.sh -H "Accept: application/vnd.github.raw") --goal "<goal>" --every 3600`
+- **One-Command Launcher (`run.sh`)**: Auto-bootstraps `.poteto/` from `--goal` and runs fresh sessions (`agy -p --mode auto --print-timeout 50m` or `pi -p --no-session`) continuously (`--every 0`) or hourly (`--every 3600`):
+  - Direct from public GitHub (no GitHub login needed): `curl -fsSL https://raw.githubusercontent.com/ltqcn/poteto-longrun/main/run.sh | bash -s -- --goal "<goal>" --every 3600`
+  - With `pi-agent`: add `--engine pi` (and optional `--provider` / `--model` / `--effort`)
   - Local: `~/.gemini/config/skills/poteto-longrun/run.sh --goal "<goal>" --every 3600`
 - **Antigravity Native Hourly Automation:** Schedule a fresh conversation every hour (`CRON_TZ=Asia/Shanghai 0 * * * *`) via Antigravity's built-in Scheduled Automations (`agentapi new-conversation`). See [ui_handoff_sop.md](./references/ui_handoff_sop.md) for the exact automation config and cold-start prompt.
 - **Direct Outer-Loop Runner:**
   - Continuous rotation: `./.poteto/rotate_loop.sh`
   - Single-tick hourly cron: `./.poteto/rotate_loop.sh --once`
-  - Supported engines: `agy` (default when `agy` CLI is installed), `antigravity` (native `ConversationService`), `grok`, `claude`, `codex`, `custom`.
+  - Supported engines: `agy`, `pi` (`pi-agent`), `antigravity` (native `ConversationService`), `grok`, `claude`, `codex`, `custom`.
 - **Anti-Hallucination Audit:** See [evidence_rubric.md](./references/evidence_rubric.md).
