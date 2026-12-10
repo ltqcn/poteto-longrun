@@ -53,11 +53,14 @@ If blocked by missing secrets, ambiguous product semantics, destructive migratio
 - **No Test Weakening:** Never add `.skip`, `xit`, `xdescribe`, `pytest.mark.skip`, `@ts-ignore`, `@ts-nocheck`, or delete assertions to turn a red gate green.
 - **No Meta-State Bloat:** Keep `.poteto/HANDOFF.md` within 100 lines and `.poteto/INVARIANTS.md` within 30 lines.
 
-## 5. Hourly & Headless Execution Modes
+## 5. One-Command CLI Launch & Hourly Execution Modes
 
+- **One-Command Launcher (`run.sh`)**: Auto-bootstraps `.poteto/` from `--goal` and runs fresh `agy -p --mode auto --print-timeout 50m` sessions continuously (`--every 0`) or hourly (`--every 3600`):
+  - Direct from GitHub: `bash <(gh api repos/ltqcn/poteto-longrun/contents/run.sh -H "Accept: application/vnd.github.raw") --goal "<goal>" --every 3600`
+  - Local: `~/.gemini/config/skills/poteto-longrun/run.sh --goal "<goal>" --every 3600`
 - **Antigravity Native Hourly Automation:** Schedule a fresh conversation every hour (`CRON_TZ=Asia/Shanghai 0 * * * *`) via Antigravity's built-in Scheduled Automations (`agentapi new-conversation`). See [ui_handoff_sop.md](./references/ui_handoff_sop.md) for the exact automation config and cold-start prompt.
-- **Outer-Loop Runner (Continuous or Single-Tick Hourly):**
-  - Continuous rotation: `AGENT_ENGINE=antigravity MAX_ROUNDS=20 ./.poteto/rotate_loop.sh`
-  - Single-tick hourly cron: `AGENT_ENGINE=antigravity ./.poteto/rotate_loop.sh --once`
-  - Supported engines: `antigravity` (native `ConversationService`), `agy`, `grok`, `claude`, `codex`, `custom`.
+- **Direct Outer-Loop Runner:**
+  - Continuous rotation: `./.poteto/rotate_loop.sh`
+  - Single-tick hourly cron: `./.poteto/rotate_loop.sh --once`
+  - Supported engines: `agy` (default when `agy` CLI is installed), `antigravity` (native `ConversationService`), `grok`, `claude`, `codex`, `custom`.
 - **Anti-Hallucination Audit:** See [evidence_rubric.md](./references/evidence_rubric.md).

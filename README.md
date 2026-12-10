@@ -1,28 +1,41 @@
 # poteto-longrun
 
-Long-running autonomous engineering skill for Google Antigravity and compatible CLI agents, built on Compute-State Decoupling and Filesystem-as-SSOT.
+Long-running autonomous engineering protocol and CLI launcher for Google Antigravity (`agy`) and compatible agents, built on Compute-State Decoupling and Filesystem-as-SSOT.
 
-## Install Globally in Antigravity
+## One-Line Launch Directly From GitHub (`agy` CLI)
 
-```bash
-git clone git@github.com:ltqcn/poteto-longrun.git ~/.gemini/config/skills/poteto-longrun
-chmod +x ~/.gemini/config/skills/poteto-longrun/scripts/*.sh ~/.gemini/config/skills/poteto-longrun/scripts/*.py
-```
-
-## Quick Start on a Target Git Repo
+Run from any terminal that has `gh` (authenticated to your GitHub) and `agy` CLI installed:
 
 ```bash
-bash ~/.gemini/config/skills/poteto-longrun/scripts/init_workspace.sh /path/to/your-repo
-# Edit .poteto/SPEC.md, .poteto/INVARIANTS.md, .poteto/TASKS.json, .poteto/gate.env
-bash ~/.gemini/config/skills/poteto-longrun/scripts/init_workspace.sh /path/to/your-repo
-git -C /path/to/your-repo add .poteto .gitignore && git -C /path/to/your-repo commit -m "chore(poteto): init long-run workspace"
+# Auto-bootstrap a new goal and run continuously until all tasks pass
+bash <(gh api repos/ltqcn/poteto-longrun/contents/run.sh -H "Accept: application/vnd.github.raw") \
+  --goal "Your long-running engineering goal"
+
+# Run one atomic fresh agy session every hour (3600s) without context bloat
+bash <(gh api repos/ltqcn/poteto-longrun/contents/run.sh -H "Accept: application/vnd.github.raw") \
+  --goal "Your long-running engineering goal" --every 3600
+
+# Resume an already-initialized repo (in tmux or nohup for overnight runs)
+bash <(gh api repos/ltqcn/poteto-longrun/contents/run.sh -H "Accept: application/vnd.github.raw") \
+  --every 3600
 ```
 
-Run continuously or one hourly tick at a time:
+### Prerequisites on a New Machine
 
-```bash
-./.poteto/rotate_loop.sh         # continuous outer loop (defaults to native Antigravity ConversationService when available)
-./.poteto/rotate_loop.sh --once  # single atomic tick for hourly scheduling
-```
+1. Install Antigravity CLI (`agy`) and log in once interactively:
+   ```bash
+   curl -fsSL https://antigravity.google/cli/install.sh | bash
+   agy
+   ```
+2. Ensure GitHub CLI (`gh auth status`) or SSH key (`ssh -T git@github.com`) has access to `ltqcn/poteto-longrun`.
 
-See [SKILL.md](./SKILL.md), [references/ui_handoff_sop.md](./references/ui_handoff_sop.md), and [references/evidence_rubric.md](./references/evidence_rubric.md) for full protocol and Antigravity native hourly automation setup.
+## Key Options for `run.sh`
+
+- `--goal "<text>"`: Auto-initializes `.poteto/` and runs Round #0 planner if `.poteto/TASKS.json` does not exist.
+- `--repo <path>`: Target directory (default `.`).
+- `--every <sec>`: Wall-clock cadence between rounds (`0` = back-to-back, `3600` = hourly).
+- `--once`: Run a single atomic task round and exit.
+- `--model <slug>` / `--effort <level>` / `--timeout <dur>`: Forwarded to `agy -p`.
+- `--yolo`: Pass `--dangerously-skip-permissions` to `agy` (default uses safer `--mode auto`).
+
+See [SKILL.md](./SKILL.md), [references/ui_handoff_sop.md](./references/ui_handoff_sop.md), and [references/evidence_rubric.md](./references/evidence_rubric.md) for the full protocol.

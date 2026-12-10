@@ -23,8 +23,11 @@ done
 # ------------------------------------------------------------------
 # Configuration (override via environment variables)
 # ------------------------------------------------------------------
+export PATH="$HOME/.local/bin:$PATH"
 if [ -z "${AGENT_ENGINE:-}" ]; then
-  if [ -n "${ANTIGRAVITY_LS_ADDRESS:-}" ] && [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ]; then
+  if command -v agy >/dev/null 2>&1; then
+    AGENT_ENGINE="agy"
+  elif [ -n "${ANTIGRAVITY_LS_ADDRESS:-}" ] && [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ]; then
     AGENT_ENGINE="antigravity"
   else
     AGENT_ENGINE="agy"
@@ -32,15 +35,22 @@ if [ -z "${AGENT_ENGINE:-}" ]; then
 fi
 
 CUSTOM_AGENT_CMD="${CUSTOM_AGENT_CMD:-}"
+AGY_BIN="${AGY_BIN:-agy}"
+AGY_MODE="${AGY_MODE:-auto}"
+AGY_YOLO="${AGY_YOLO:-false}"
+AGY_MODEL="${AGY_MODEL:-}"
+AGY_EFFORT="${AGY_EFFORT:-}"
+AGY_TIMEOUT="${AGY_TIMEOUT:-50m}"
 ANTIGRAVITY_MODEL="${ANTIGRAVITY_MODEL:-pro}"
 POLL_INTERVAL_SEC="${POLL_INTERVAL_SEC:-5}"
 ROUND_TIMEOUT_SEC="${ROUND_TIMEOUT_SEC:-3000}"  # 50 min cap so hourly runs do not overlap
 
-MAX_ROUNDS="${MAX_ROUNDS:-20}"
+MAX_ROUNDS="${MAX_ROUNDS:-50}"
 if [ "$ONCE_MODE" = "true" ]; then
   MAX_ROUNDS=1
 fi
-MAX_DURATION_SEC="${MAX_DURATION_SEC:-14400}"
+MAX_DURATION_SEC="${MAX_DURATION_SEC:-0}"       # 0 = unlimited (bounded by MAX_ROUNDS and circuit breakers)
+INTERVAL_SEC="${INTERVAL_SEC:-0}"               # Wall-clock cadence in seconds (e.g. 3600 = hourly; 0 = back-to-back)
 MILESTONE_EVERY="${MILESTONE_EVERY:-3}"
 COMPACT_THRESHOLD="${COMPACT_THRESHOLD:-5}"
 PAUSE_ON_HUMAN="${PAUSE_ON_HUMAN:-false}"
@@ -291,7 +301,15 @@ run_agent() {
       run_antigravity_session "$prompt_file" "$task_id" >"$log_file" 2>&1
       ;;
     agy)
-      agy -p "$prompt_content" >"$log_file" 2>&1
+      local agy_args=(-p "$prompt_content" --print-timeout "$AGY_TIMEOUT")
+      if [ "$AGY_YOLO" = "true" ]; then
+        agy_args+=(--dangerously-skip-permissions)
+      else
+        agy_args+=(--mode "$AGY_MODE")
+      fi
+      [ -n "$AGY_MODEL" ] && agy_args+=(--model "$AGY_MODEL")
+      [ -n "$AGY_EFFORT" ] && agy_args+=(--effort "$AGY_EFFORT")
+      "$AGY_BIN" "${agy_args[@]}" >"$log_file" 2>&1
       ;;
     grok)
       grok -p "$prompt_content" >"$log_file" 2>&1
@@ -457,7 +475,9 @@ PYEOF
 # ------------------------------------------------------------------
 # MAIN OUTER LOOP
 # ------------------------------------------------------------------
-echo "[POTETO] Starting outer-loop rotation (engine=$AGENT_ENGINE, once=$ONCE_MODE, max_rounds=$MAX_ROUNDS, max_duration=${MAX_DURATION_SEC}s)"
+echo "[POTETO] Starting outer-loop rotation (engine=$AGENT_ENGINE, once=$ONCE_MODE, max_rounds=$MAX_ROUNDS, interval=${INTERVAL_SEC}s, max_duration=${MAX_DURATION_SEC}s)"
+
+LAST_ROUND_START_EPOCH=0
 
 while true; do
   NOW_EPOCH=$(date +%s)
@@ -467,7 +487,7 @@ while true; do
     echo "[STOP] Reached MAX_ROUNDS ($MAX_ROUNDS)."
     break
   fi
-  if [ "$ELAPSED" -ge "$MAX_DURATION_SEC" ]; then
+  if [ "$MAX_DURATION_SEC" -gt 0 ] && [ "$ELAPSED" -ge "$MAX_DURATION_SEC" ]; then
     echo "[STOP] Reached MAX_DURATION_SEC ($MAX_DURATION_SEC)."
     break
   fi
@@ -478,6 +498,16 @@ while true; do
     break
   fi
 
+  if [ "$ROUND" -gt 0 ] && [ "$INTERVAL_SEC" -gt 0 ]; then
+    TARGET_EPOCH=$((LAST_ROUND_START_EPOCH + INTERVAL_SEC))
+    WAIT_SEC=$((TARGET_EPOCH - NOW_EPOCH))
+    if [ "$WAIT_SEC" -gt 0 ]; then
+      echo "[SCHEDULE] Waiting ${WAIT_SEC}s until next interval tick (every ${INTERVAL_SEC}s)..."
+      sleep "$WAIT_SEC"
+    fi
+  fi
+
+  LAST_ROUND_START_EPOCH=$(date +%s)
   IFS=$'\t' read -r TASK_ID ALLOW_MODIFY_GATE TASK_TITLE <<< "$NEXT_ROW"
   ROUND=$((ROUND + 1))
   TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
