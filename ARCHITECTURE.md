@@ -1,49 +1,69 @@
 # Poteto Long-Run Architecture (v3)
 
-This document is the structural contract for `poteto-longrun`.
-Every tracked executable script, template, and doc in this repository must map 1-to-1 to a registered Node ID below.
-Run `python3 scripts/poteto_runner.py --check-arch` to verify architecture-to-code bijection before committing.
+This document is the structural contract for `poteto-longrun` (Chinese design walkthrough: [ARCHITECTURE.zh-CN.md](./ARCHITECTURE.zh-CN.md)).
+Every tracked file in this repository must map 1-to-1 to a registered Node ID below.
+Run `python3 scripts/poteto_runner.py --check-arch` to verify bijection before committing.
 
-## Global Architecture Diagram
+## 1. System Topology & Trust Boundary
+
+```mermaid
+flowchart LR
+    OP["Operator / Cron / Hourly"] --> A1["[A1] run.sh\nThin Bootstrap Shell"]
+
+    subgraph CONTROL["Immutable Control Plane ($POTETO_SKILL_HOME, Out-of-Repo)"]
+        direction TB
+        G0["[G0] ARCHITECTURE.md\nBijective Contract"]
+        A2["[A2] poteto_runner.py\nA2.1 Lock & Crash Reconciler\nA2.2 Round-0 Plan Validator\nA2.3 Process-Group & NDJSON View\nA2.4 5-Class Taxonomy & Watchdog\nA2.5 Embedded State Compactor"]
+        A3["[A3] verify_gate.sh\nImmutable External Referee"]
+        A4["[A4] init_workspace.sh\nData-Only Scaffolder"]
+    end
+
+    subgraph TARGET["Mutable Target Git Repo"]
+        direction TB
+        E0["[E0] Ephemeral Worker CLI\nagy / pi / claude / codex"]
+        S0["[S0] .poteto/ Git SSOT\nSPEC, INVARIANTS, HANDOFF\nTASKS.json, decisions.tsv\ngate.env, immutable.sha256"]
+        S1["[S1] .poteto/runs/ (gitignored)\nrunner.lock, control.json\nSTATUS.json, raw logs"]
+    end
+
+    A1 -->|"exec stdin=/dev/null"| A2
+    A2 -.->|"--check-arch"| G0
+    A2 -->|"scaffold & seal"| A4
+    A4 -->|"data templates only"| S0
+    A2 -->|"Popen start_new_session"| E0
+    E0 -->|"stream-json NDJSON"| A2
+    E0 -->|"atomic commit"| S0
+    A2 <-->|"flock + atomic JSON"| S1
+    A2 -->|"verify locked hashes first"| A3
+    A3 -->|"read-only audit"| S0
+```
+
+## 2. Single-Round Execution & 5-Class Failure State Machine
 
 ```mermaid
 flowchart TD
-    USER["Operator / Cron / Hourly Trigger"] --> A1["[A1] run.sh (Thin Bootstrap Shell)"]
-    A1 -->|"exec with stdin=/dev/null"| A2["[A2] scripts/poteto_runner.py (Out-of-Repo Orchestrator)"]
+    S(["Start Tick"]) --> L["[A2.1] Acquire flock runner.lock\n& Reconcile Crash State"]
+    L -->|"No TASKS.json"| R0["[A2.2] Round-0 Planner\n+ Plan Validator Gate"]
+    R0 -->|"Valid Plan Sealed"| PICK["Pick Next Unblocked Pending Task"]
+    L -->|"TASKS.json Exists"| PICK
 
-    subgraph ORCH["[A2] Single-Core Orchestrator (Pure Python stdlib, runs from SKILL_HOME)"]
-        A2_1["[A2.1] Lock, Control State & Crash Reconciler"]
-        A2_2["[A2.2] Round-0 Plan Validator"]
-        A2_3["[A2.3] Process-Group Supervisor & NDJSON Projector"]
-        A2_4["[A2.4] 5-Class Failure Taxonomy & Active Watchdog"]
-        A2_5["[A2.5] Embedded State Compactor"]
-    end
+    PICK -->|"Queue Empty"| FIN["Final Milestone Gate & Summary"]
+    PICK -->|"Task Selected"| SUP["[A2.3] Spawn Fresh Worker (Zero History)\n+ Live NDJSON Projection + STATUS.json"]
 
-    A2 --> A2_1
-    A2_1 <-->|"flock runner.lock + atomic control.json"| S1["[S1] .poteto/runs/ (runner.lock, control.json, STATUS.json, logs)"]
-    A2_1 -->|"init if missing"| A4["[A4] scripts/init_workspace.sh (Data-Only Scaffolder)"]
-    A4 -->|"scaffold data + seal SHA-256"| S0["[S0] Target Repo .poteto/ (Data-Only Git SSOT)"]
+    SUP -->|"SIGINT / SIGTERM"| F1["OPERATOR_INTERRUPT\nKill pgid -> Rollback -> 0 Penalty -> Exit 130"]
+    SUP -->|"Structured Auth/Perm Error"| F2["CONFIG_FATAL\nKill pgid -> Rollback -> Fail-Fast Exit 3"]
+    SUP -->|"Stream Stall / Timeout"| F3["INFRA_TRANSIENT\nRollback -> infra_retries++ (0 logic attempts)"]
+    SUP -->|"status == needs_human"| ESC["Clean Tree -> Commit BLOCKED.md\nSkip Dependents -> Next Task"]
+    SUP -->|"Normal Exit"| GATE["[A3] External Referee (verify_gate.sh)"]
 
-    A2_1 -->|"no TASKS.json"| A2_2
-    A2_2 -->|"validate DAG, acceptance_cmd, target_files, black-box gate.env"| S0
+    GATE -->|"Exit 42"| F4["TAMPER_42\nHard Rollback -> Block Task"]
+    GATE -->|"Exit 1"| F5["LOGIC_GATE_FAIL\nRollback -> last_error_excerpt\nThrashing / Max Attempts Breaker"]
+    GATE -->|"Exit 0"| OK["[A2.5] Commit Verified -> Compact Archive\nPeriodic Milestone Gate"]
 
-    A2_1 -->|"pick next unblocked task"| A2_3
-    A2_3 -->|"Popen start_new_session stdin=DEVNULL"| E0["[E0] Ephemeral Worker CLI (agy / pi / claude / codex)"]
-    E0 -->|"NDJSON stream-json / stdout"| A2_3
-    A2_3 -->|"live timeline + ERROR/WAIT"| USER
-    A2_3 -->|"atomic STATUS.json"| S1
-    A2_3 -->|"SIGINT / fatal / stall"| A2_4
-
-    A2_4 -->|"OPERATOR_INTERRUPT (0 penalty)"| RB["Wait Child Exit -> Git Reset"]
-    A2_4 -->|"CONFIG_FATAL (fail-fast)"| USER
-    A2_4 -->|"INFRA_TRANSIENT (bounded infra_retries)"| A2_3
-    A2_4 -->|"worker exit -> verify"| A3["[A3] scripts/verify_gate.sh (Out-of-Repo External Referee)"]
-
-    A3 -->|"verify SHA-256 & TASKS invariants before sourcing gate.env"| S0
-    A3 -->|"exit 42 TAMPER / exit 1 LOGIC_FAIL"| A2_4
-    A3 -->|"exit 0 PASS"| A2_5
-    A2_5 -->|"archive done tasks -> O(1) SSOT"| S0
-    A2_5 -->|"wall-clock --every / next tick"| A2_1
+    F3 --> PICK
+    F4 --> PICK
+    F5 --> PICK
+    ESC --> PICK
+    OK -->|"--every N wait / next tick"| PICK
 ```
 
 ## Component Registry (Bijective Source of Truth)
@@ -52,7 +72,8 @@ flowchart TD
 | Node ID | Tracked Path | Owner Role & Hard Boundary |
 | --- | --- | --- |
 | `[G0]` | `ARCHITECTURE.md` | Structural contract and bijective registry verified by `--check-arch`. |
-| `[A1]` | `run.sh` | Thin bootstrap shell (~45 LOC): atomic HTTPS clone/sync of skill cache, then `exec python3 scripts/poteto_runner.py "$@" </dev/null`. Zero business logic. |
+| `[G0]` | `ARCHITECTURE.zh-CN.md` | Chinese architecture & verifier traceability walkthrough mapped to user design intent. |
+| `[A1]` | `run.sh` | Thin bootstrap shell (~36 LOC): atomic HTTPS clone/sync of skill cache, then `exec python3 -B -u scripts/poteto_runner.py "$@" </dev/null`. Zero business logic. |
 | `[A2]` | `scripts/poteto_runner.py` | Out-of-repo single-core orchestrator (Python stdlib): `[A2.1]` lock/control/recovery, `[A2.2]` Round-0 plan validator, `[A2.3]` process-group & NDJSON live projector, `[A2.4]` 5-class failure taxonomy & watchdog, `[A2.5]` embedded state compactor, and `--check-arch`. |
 | `[A3]` | `scripts/verify_gate.sh` | Out-of-repo immutable external referee: verifies locked SHA-256 and immutable `TASKS.json` fields BEFORE sourcing `gate.env`, checks line caps, diff skip-guard, `acceptance_cmd`, and Fast/Milestone gates. |
 | `[A4]` | `scripts/init_workspace.sh` | Idempotent data-only workspace scaffolder: writes `.poteto/` data templates, updates `.gitignore`, fails on missing protected paths, and seals `.poteto/immutable.sha256`. Never copies runner scripts into target repo. |
@@ -76,18 +97,8 @@ flowchart TD
 | `STATUS.json` | `[A2.3]` projector | `NamedTemporaryFile` + `os.replace` | Live read-only telemetry (`task_id`, `step_count`, `active_action`, `ctx_tokens`, `cache_hit_pct`) |
 | `rN_T-XXX_*.log` | `[A2.3]` / `[A3]` | Write-once per round | Raw NDJSON worker stream and deterministic gate logs |
 
-## Failure Taxonomy (`[A2.4]`)
-
-| Class | Trigger | Rollback | Attempts / Circuit Break |
-| --- | --- | --- | --- |
-| `OPERATOR_INTERRUPT` | `SIGINT` / `SIGTERM` (`rc=130/143`) | Kill worker pgid -> wait -> clean rollback | 0 penalty; exit `130` ready to resume |
-| `CONFIG_FATAL` | Structured `result.error` auth/permission denial or missing CLI | Kill worker pgid -> wait -> clean rollback | Fail-fast exit `3` (never spins retries) |
-| `INFRA_TRANSIENT` | Stream idle stall / transport EOF / timeout | Kill worker pgid -> wait -> clean rollback | Increments `infra_retries` (bounded max 3), 0 logic `attempts` |
-| `LOGIC_GATE_FAIL` | `verify_gate.sh` exit `1` | Clean rollback + capture `last_error_excerpt` | Increments `attempts`; blocks on thrashing or `max_attempts` |
-| `TAMPER_42` | `verify_gate.sh` or external hash check exit `42` | Immediate hard rollback | Immediate `blocked` circuit break |
-
 ## Traceability Rules
 
-1. Update `ARCHITECTURE.md` in the same commit as any structural addition, removal, or boundary change.
+1. Update `ARCHITECTURE.md` (and `ARCHITECTURE.zh-CN.md`) in the same commit as any structural addition, removal, or boundary change.
 2. Prefix structural commits and `decisions.tsv` entries with the affected Node ID (for example, `fix(A2.4): ...`).
 3. Verify bijection with `python3 scripts/poteto_runner.py --check-arch`.
