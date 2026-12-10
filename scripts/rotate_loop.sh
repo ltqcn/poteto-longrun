@@ -92,7 +92,22 @@ if [ -f ".poteto/gate.env" ]; then
 fi
 PRE_CLEAN_CMD="${PRE_CLEAN_CMD:-}"
 
-# Require clean working tree at startup so rollback anchor is trustworthy
+# Crash recovery: if a prior round was interrupted mid-flight (Ctrl+C or kill -9),
+# restore only Agent's interrupted edits to the recorded baseline SHA.
+IN_FLIGHT_FILE="$RUNS_DIR/in_flight_baseline"
+if [ -f "$IN_FLIGHT_FILE" ]; then
+  RECOVER_SHA=$(head -n 1 "$IN_FLIGHT_FILE" 2>/dev/null || true)
+  if [ -n "$RECOVER_SHA" ] && git rev-parse --verify "$RECOVER_SHA^{commit}" >/dev/null 2>&1; then
+    if [ -n "$(git status --porcelain)" ] || [ "$(git rev-parse HEAD)" != "$RECOVER_SHA" ]; then
+      echo "[RECOVER] Prior round interrupted mid-flight; restoring clean baseline $RECOVER_SHA..."
+      git reset --hard "$RECOVER_SHA" --quiet
+      git clean -fd -e ".poteto/runs/" --quiet
+    fi
+  fi
+  rm -f "$IN_FLIGHT_FILE"
+fi
+
+# Require clean working tree at startup so user manual edits are never overwritten
 if [ -n "$(git status --porcelain)" ]; then
   echo "[ROTATE ERROR] Working tree is dirty at startup. Commit or stash changes first." >&2
   git status --short >&2
@@ -584,6 +599,7 @@ PYEOF
   fi
 
   BASELINE_SHA="$(git rev-parse HEAD)"
+  printf "%s\n" "$BASELINE_SHA" > "$IN_FLIGHT_FILE"
   snapshot_protected_hashes "$TMP_GUARD_HASH"
   build_prompt "$TASK_ID" "$ALLOW_MODIFY_GATE"
 
@@ -602,6 +618,7 @@ PYEOF
     git clean -fd -e ".poteto/runs/" --quiet
     ERR_SIG="$(compute_error_sig "$GATE_LOG")"
     record_failure_and_circuit_break "$TASK_ID" "$ERR_SIG" 42 "$GATE_LOG"
+    rm -f "$IN_FLIGHT_FILE"
     continue
   fi
 
@@ -613,6 +630,7 @@ PYEOF
       [ -f ".poteto/BLOCKED.md" ] && git add .poteto/BLOCKED.md
       git commit -m "chore(poteto): escalate $TASK_ID for human decision" --quiet || true
     fi
+    rm -f "$IN_FLIGHT_FILE"
     if [ "$PAUSE_ON_HUMAN" = "true" ]; then
       echo "[HALT] PAUSE_ON_HUMAN=true. Inspect .poteto/BLOCKED.md and resume after resolving."
       break
@@ -630,6 +648,7 @@ PYEOF
   bash .poteto/verify_gate.sh "${GATE_ARGS[@]}" >"$GATE_LOG" 2>&1 || GATE_RC=$?
 
   if [ "$GATE_RC" -eq 0 ]; then
+    rm -f "$IN_FLIGHT_FILE"
     echo "[PASS] Round $ROUND ($TASK_ID) verified cleanly."
     git show --stat --oneline -1 HEAD | sed 's/^/  [ARTIFACT] /'
 
@@ -673,6 +692,7 @@ PYEOF
     git clean -fd -e ".poteto/runs/" --quiet
     ERR_SIG="$(compute_error_sig "$GATE_LOG")"
     record_failure_and_circuit_break "$TASK_ID" "$ERR_SIG" "$GATE_RC" "$GATE_LOG"
+    rm -f "$IN_FLIGHT_FILE"
   fi
 done
 

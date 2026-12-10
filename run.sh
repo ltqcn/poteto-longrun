@@ -122,6 +122,7 @@ if [ ! -f "$TARGET_REPO/.poteto/TASKS.json" ]; then
 
   PLAN_PROMPT="$(mktemp /tmp/poteto_plan.XXXXXX)"
   trap 'rm -f "$PLAN_PROMPT"' EXIT
+  trap 'rm -f "$PLAN_PROMPT"; rm -rf "$TARGET_REPO/.poteto"; echo "[STOPPED] Round #0 interrupted; cleaned partial .poteto/." >&2; exit 130' INT TERM
 
   cat > "$PLAN_PROMPT" <<EOF
 You are Round #0 (bootstrap planner) for poteto-longrun in repository: $TARGET_REPO.
@@ -184,7 +185,7 @@ EOF
   set -e
 
   rm -f "$PLAN_PROMPT"
-  trap - EXIT
+  trap - INT TERM EXIT
 
   # Verify Round #0 actually customized TASKS.json (catch silent permission auto-denies)
   if [ "$PLAN_RC" -ne 0 ] || cmp -s "$TARGET_REPO/.poteto/TASKS.json" "$POTETO_SKILL_HOME/templates/TASKS.json" || grep -qiE "auto-denied|no output produced" "$PLAN_LOG" 2>/dev/null; then
