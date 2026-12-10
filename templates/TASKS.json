@@ -1,9 +1,7 @@
 {
-  "version": 1,
+  "version": 3,
   "protected_paths": [
     ".poteto/SPEC.md",
-    ".poteto/verify_gate.sh",
-    ".poteto/rotate_loop.sh",
     ".poteto/gate.env"
   ],
   "completed_ids": [],
@@ -12,27 +10,19 @@
       "id": "T-001",
       "title": "Bootstrap core module and baseline unit test",
       "description": "Implement the initial module structure per SPEC.md and verify with a real runnable test.",
+      "arch_nodes": [
+        "M1",
+        "T1"
+      ],
+      "target_files": [],
       "status": "pending",
       "depends_on": [],
       "allow_modify_gate": false,
       "acceptance_cmd": "",
       "attempts": 0,
       "max_attempts": 3,
-      "last_error_sig": "",
-      "last_error_excerpt": ""
-    },
-    {
-      "id": "T-002",
-      "title": "Wire integration endpoint and verify end-to-end flow",
-      "description": "Connect the core module to the entrypoint and verify against real test fixtures.",
-      "status": "pending",
-      "depends_on": [
-        "T-001"
-      ],
-      "allow_modify_gate": false,
-      "acceptance_cmd": "",
-      "attempts": 0,
-      "max_attempts": 3,
+      "infra_retries": 0,
+      "max_infra_retries": 3,
       "last_error_sig": "",
       "last_error_excerpt": ""
     }

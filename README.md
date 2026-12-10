@@ -1,39 +1,34 @@
-# poteto-longrun
+# poteto-longrun (v3)
 
-Long-running autonomous engineering protocol and CLI launcher for Google Antigravity (`agy`), Pi coding agent (`pi`), and compatible CLI agents, built on Compute-State Decoupling and Filesystem-as-SSOT.
+Out-of-repo durable orchestrator and external referee for Google Antigravity (`agy`), Pi (`pi`), and compatible CLI agents. Runs continuous or hourly zero-history sessions with $O(1)$ bounded context, live NDJSON telemetry, crash-safe `Ctrl+C` resume, and SHA-256 referee enforcement.
 
-## One-Line Launch Directly From Public GitHub (No GitHub Login Needed)
-
-Run from any terminal with `curl`, `git`, and your chosen CLI (`agy` or `pi`):
+## One-Line Public Launch (No GitHub Login Needed)
 
 ```bash
-# With Antigravity CLI (agy) - continuous until all tasks pass
+# Continuous execution with Antigravity CLI (agy)
 curl -fsSL https://raw.githubusercontent.com/ltqcn/poteto-longrun/main/run.sh | \
-  bash -s -- --goal "Your long-running engineering goal"
+  bash -s -- --goal "Your long-running goal"
 
-# With Antigravity CLI (agy) - once per hour (3600s)
+# Hourly cadence (3600s wall-clock interval)
 curl -fsSL https://raw.githubusercontent.com/ltqcn/poteto-longrun/main/run.sh | \
-  bash -s -- --goal "Your long-running engineering goal" --every 3600
+  bash -s -- --goal "Your long-running goal" --every 3600
 
-# With pi-agent (pi) - runs ephemeral zero-history `pi -p --no-session` per task
+# Using pi-agent (--engine pi)
 curl -fsSL https://raw.githubusercontent.com/ltqcn/poteto-longrun/main/run.sh | \
-  bash -s -- --engine pi --goal "Your long-running engineering goal" --every 3600
+  bash -s -- --engine pi --goal "Your long-running goal" --every 3600
 
-# Resume an already-initialized repo (omit --goal)
-curl -fsSL https://raw.githubusercontent.com/ltqcn/poteto-longrun/main/run.sh | \
-  bash -s -- --engine pi --every 3600
+# Resume anytime after Ctrl+C (omit --goal)
+curl -fsSL https://raw.githubusercontent.com/ltqcn/poteto-longrun/main/run.sh | bash -s --
 ```
 
-## Key Options for `run.sh`
+Run `run.sh --help` for all flags (`--once`, `--repo`, `--model`, `--effort`, `--provider`, `--safe-mode`, `--check-arch`).
 
-- `--engine <name>`: `agy` (default), `pi` (alias `pi-agent`), `antigravity`, `claude`, `codex`, `grok`, `custom`.
-- `--goal "<text>"`: Auto-initializes `.poteto/` and runs Round #0 planner if `.poteto/TASKS.json` does not exist.
-- `--repo <path>`: Target directory (default `.`).
-- `--every <sec>`: Wall-clock cadence between rounds (`0` = back-to-back, `3600` = hourly).
-- `--once`: Run a single atomic task round and exit.
-- `--provider <name>`: Provider passed to `pi` (`--provider`).
-- `--model <slug>` / `--effort <level>`: Passed to `agy` (`--model` / `--effort`) or `pi` (`--model` / `--thinking`).
-- `--timeout <dur>`: Per-round `agy --print-timeout` (default `50m`).
-- `--safe-mode`: Pass `--mode auto` instead of `--dangerously-skip-permissions` (personal accounts only; enterprise/business accounts require `--dangerously-skip-permissions` for headless tool execution).
+## Architecture Contract
 
-See [SKILL.md](./SKILL.md), [references/ui_handoff_sop.md](./references/ui_handoff_sop.md), and [references/evidence_rubric.md](./references/evidence_rubric.md) for the full protocol.
+Every file and runtime state artifact in this repo is registered in [ARCHITECTURE.md](./ARCHITECTURE.md) and enforced by:
+
+```bash
+python3 scripts/poteto_runner.py --check-arch
+```
+
+See [SKILL.md](./SKILL.md) for the agent protocol and [references/ui_handoff_sop.md](./references/ui_handoff_sop.md) for Antigravity native hourly automations.

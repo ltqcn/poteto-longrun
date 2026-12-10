@@ -1,2 +1,2 @@
 timestamp	task_id	decision	rationale	artifact_evidence
-2026-01-01T00:00:00Z	INIT	Initialized poteto-longrun workspace	Decouple ephemeral compute from persistent repo state	.poteto/SPEC.md
+2026-01-01T00:00:00Z	INIT	[G0] Initialized poteto-longrun workspace	Decouple ephemeral compute from persistent repo state	.poteto/SPEC.md

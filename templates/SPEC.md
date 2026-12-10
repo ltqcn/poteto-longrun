@@ -10,5 +10,8 @@
 1. <!-- Concrete verifiable behavior #1 -->
 2. <!-- Concrete verifiable behavior #2 -->
 
-## Architecture & Interfaces
-<!-- Key directories, public API contracts, or data schemas. -->
+## Architecture Map (Every Structural Change Traces Here)
+| Node ID | Path | Responsibility |
+| --- | --- | --- |
+| `[M1]` | `src/...` | <!-- Core module role --> |
+| `[T1]` | `tests/...` | <!-- Automated verification --> |

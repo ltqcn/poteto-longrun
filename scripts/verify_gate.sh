@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# [A3] Out-of-Repo Immutable External Referee for poteto-longrun v3.
 # Exit codes:
 #   0  = Gate PASSED
 #   1  = Gate FAILED (build/test/hygiene failure)
-#   42 = TAMPERING VIOLATION (protected referee file modified without allow_modify_gate)
+#   42 = TAMPERING VIOLATION (protected file or immutable TASKS.json field altered)
 
-REPO_ROOT="$(git rev-parse --show-toplevel)"
-cd "$REPO_ROOT"
-
+TARGET_DIR="$(pwd)"
 MODE="fast"
 TASK_ID=""
 BASELINE_SHA=""
@@ -18,6 +17,7 @@ SKIP_GIT_CHECK="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --repo)              TARGET_DIR="$2"; shift 2 ;;
     --mode)              MODE="$2"; shift 2 ;;
     --task-id)           TASK_ID="$2"; shift 2 ;;
     --baseline)          BASELINE_SHA="$2"; shift 2 ;;
@@ -27,6 +27,9 @@ while [[ $# -gt 0 ]]; do
     *) echo "[GATE ERROR] Unknown argument: $1" >&2; exit 1 ;;
   esac
 done
+
+REPO_ROOT="$(git -C "$TARGET_DIR" rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
 
 echo "=================================================="
 echo "[VERIFY GATE] mode=$MODE task=${TASK_ID:-N/A}"
@@ -41,13 +44,14 @@ if [ "$ALLOW_MODIFY_GATE" != "true" ]; then
     exit 1
   fi
 
-  python3 - "$HASH_FILE" <<'PYEOF'
-import hashlib, sys
+  python3 -B - "$HASH_FILE" "$BASELINE_SHA" "$TASK_ID" <<'PYEOF'
+import hashlib, json, subprocess, sys
 from pathlib import Path
 
+manifest_path, baseline_sha, task_id = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 manifest_lines = [
     raw.strip()
-    for raw in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+    for raw in manifest_path.read_text(encoding="utf-8").splitlines()
     if raw.strip()
 ]
 if not manifest_lines:
@@ -70,16 +74,58 @@ for line in manifest_lines:
             f"MODIFIED: {rel_path} (expected {expected_hash[:12]}, got {actual_hash[:12]})"
         )
 
+# Verify immutable referee metadata in git baseline (.poteto/immutable.sha256 and TASKS.json fields)
+if baseline_sha:
+    try:
+        base_manifest = subprocess.check_output(
+            ["git", "show", f"{baseline_sha}:.poteto/immutable.sha256"],
+            stderr=subprocess.DEVNULL,
+        )
+        cur_manifest = Path(".poteto/immutable.sha256").read_bytes() if Path(".poteto/immutable.sha256").is_file() else b""
+        if cur_manifest != base_manifest:
+            violations.append("MODIFIED: .poteto/immutable.sha256 without allow_modify_gate=true")
+    except subprocess.CalledProcessError:
+        pass
+
+    try:
+        base_tasks_raw = subprocess.check_output(
+            ["git", "show", f"{baseline_sha}:.poteto/TASKS.json"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        base_tasks = json.loads(base_tasks_raw)
+        cur_tasks = json.loads(Path(".poteto/TASKS.json").read_text(encoding="utf-8"))
+        if cur_tasks.get("protected_paths") != base_tasks.get("protected_paths"):
+            violations.append("MODIFIED: TASKS.json protected_paths without allow_modify_gate=true")
+        cur_by_id = {t.get("id"): t for t in cur_tasks.get("tasks", []) if isinstance(t, dict)}
+        for bt in base_tasks.get("tasks", []):
+            tid = bt.get("id")
+            if tid not in cur_by_id:
+                continue
+            ct = cur_by_id[tid]
+            if bool(ct.get("allow_modify_gate", False)) and not bool(bt.get("allow_modify_gate", False)):
+                violations.append(f"ESCALATED: TASKS.json {tid}.allow_modify_gate set to true")
+            if tid != task_id:
+                if ct.get("acceptance_cmd") != bt.get("acceptance_cmd"):
+                    violations.append(f"MODIFIED: TASKS.json {tid}.acceptance_cmd altered by {task_id or 'agent'}")
+                if ct.get("depends_on") != bt.get("depends_on"):
+                    violations.append(f"MODIFIED: TASKS.json {tid}.depends_on altered by {task_id or 'agent'}")
+            else:
+                if ct.get("acceptance_cmd") != bt.get("acceptance_cmd"):
+                    violations.append(f"MODIFIED: TASKS.json {tid}.acceptance_cmd altered without allow_modify_gate=true")
+    except (subprocess.CalledProcessError, json.JSONDecodeError, OSError):
+        pass
+
 if violations:
     print(
-        "[TAMPERING VIOLATION] Protected referee files modified without allow_modify_gate=true:",
+        "[TAMPERING VIOLATION] Protected referee files or immutable TASKS.json fields altered:",
         file=sys.stderr,
     )
     for v in violations:
         print(f"  - {v}", file=sys.stderr)
     sys.exit(42)
 
-print(f"[PASS] Anti-gaming hash check passed ({len(manifest_lines)} protected files intact)")
+print(f"[PASS] Anti-gaming hash & contract check passed ({len(manifest_lines)} protected files intact)")
 PYEOF
 else
   echo "[WARN] allow_modify_gate=true for $TASK_ID; skipping hash lock for this turn."
@@ -100,9 +146,9 @@ INVARIANTS_MAX_LINES="${INVARIANTS_MAX_LINES:-30}"
 ENFORCE_NO_SKIP_DIFF="${ENFORCE_NO_SKIP_DIFF:-true}"
 
 # ------------------------------------------------------------------
-# 3. Meta-Context Bloat Check (exact line count via splitlines)
+# 3. Meta-Context Bloat Check (exact splitlines count)
 # ------------------------------------------------------------------
-python3 - "$HANDOFF_MAX_LINES" "$INVARIANTS_MAX_LINES" <<'PYEOF'
+python3 -B - "$HANDOFF_MAX_LINES" "$INVARIANTS_MAX_LINES" <<'PYEOF'
 import sys
 from pathlib import Path
 
@@ -116,10 +162,7 @@ if not handoff.is_file():
 
 h_lines = len(handoff.read_text(encoding="utf-8").splitlines())
 if h_lines == 0 or h_lines > handoff_max:
-    print(
-        f"[GATE FAIL] .poteto/HANDOFF.md has {h_lines} lines (must be 1..{handoff_max}).",
-        file=sys.stderr,
-    )
+    print(f"[GATE FAIL] .poteto/HANDOFF.md has {h_lines} lines (must be 1..{handoff_max}).", file=sys.stderr)
     sys.exit(1)
 print(f"[PASS] HANDOFF.md line count OK ({h_lines} / {handoff_max} lines)")
 
@@ -127,10 +170,7 @@ inv = Path(".poteto/INVARIANTS.md")
 if inv.is_file():
     i_lines = len(inv.read_text(encoding="utf-8").splitlines())
     if i_lines > invariants_max:
-        print(
-            f"[GATE FAIL] .poteto/INVARIANTS.md has {i_lines} lines (max {invariants_max}).",
-            file=sys.stderr,
-        )
+        print(f"[GATE FAIL] .poteto/INVARIANTS.md has {i_lines} lines (max {invariants_max}).", file=sys.stderr)
         sys.exit(1)
     print(f"[PASS] INVARIANTS.md line count OK ({i_lines} / {invariants_max} lines)")
 PYEOF
@@ -138,7 +178,7 @@ PYEOF
 # ------------------------------------------------------------------
 # 4. State Contract Integrity Check (TASKS.json + decisions.tsv)
 # ------------------------------------------------------------------
-TASK_ACCEPTANCE_CMD=$(python3 - "$TASK_ID" "$MODE" <<'PYEOF'
+TASK_ACCEPTANCE_CMD=$(python3 -B - "$TASK_ID" "$MODE" <<'PYEOF'
 import json, sys
 from pathlib import Path
 
@@ -180,7 +220,16 @@ if task_id and mode == "fast":
             file=sys.stderr,
         )
         sys.exit(1)
-    print(task.get("acceptance_cmd", ""))
+    cmd = task.get("acceptance_cmd", "")
+    if cmd is None:
+        cmd = ""
+    if not isinstance(cmd, str):
+        print(
+            f"[GATE FAIL] Task {task_id} acceptance_cmd must be string, got {type(cmd).__name__}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    print(cmd)
 PYEOF
 )
 echo "[PASS] TASKS.json and decisions.tsv contract OK"
@@ -205,7 +254,7 @@ if [ "$SKIP_GIT_CHECK" != "true" ]; then
     echo "[PASS] Atomic commit verified ($BASELINE_SHA -> $CURRENT_SHA)"
 
     if [ "$ENFORCE_NO_SKIP_DIFF" = "true" ]; then
-      python3 - "$BASELINE_SHA" "$CURRENT_SHA" <<'PYEOF'
+      python3 -B - "$BASELINE_SHA" "$CURRENT_SHA" <<'PYEOF'
 import re, subprocess, sys
 
 base, head = sys.argv[1], sys.argv[2]
